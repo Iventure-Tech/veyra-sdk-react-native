@@ -482,6 +482,12 @@ export const softpos = {
     );
   },
 
+  /**
+   * The receipt for a stored transaction (its fields plus the receipt QR), or `null` when the
+   * transaction is not on this device, no merchant is stored, or the payment is PENDING,
+   * ACCEPTED, or RETRY. A receipt exists only for APPROVED, DECLINED or FAILED, so don't offer one
+   * before.
+   */
   getReceipt(merchantTransactionReference: string): Promise<MerchantReceipt | null> {
     return nativeCall(() => VeyraNative.softposGetReceipt(merchantTransactionReference));
   },

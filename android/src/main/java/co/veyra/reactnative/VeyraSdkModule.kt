@@ -131,6 +131,11 @@ class VeyraSdkModule(private val reactContext: ReactApplicationContext) :
                     emit(EventNames.WALLET_TRANSACTION_RESOLVED, Mappers.walletTransactionResolved(r))
                 }
             }
+            wallet.observeCreditConfirmation { c ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    emit(EventNames.WALLET_CREDIT_CONFIRMATION, Mappers.walletCreditConfirmation(c))
+                }
+            }
             wallet.observeTokenKeyStateChanged { s ->
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     emit(EventNames.TOKEN_KEY_STATE, Mappers.tokenKeyState(s))
@@ -198,8 +203,17 @@ class VeyraSdkModule(private val reactContext: ReactApplicationContext) :
 
     // ── Init & mode ─────────────────────────────────────────────────────────────
 
+    @OptIn(co.veyra.common.VeyraInternalApi::class)
+    private fun reportJsBundle() {
+        val location = runCatching { reactApplicationContext.sourceURL }.getOrNull()
+        co.veyra.common.signals.JsBundle.reportLocation(location, listOf("assets://"))
+    }
+
     @ReactMethod
     fun initialize(config: ReadableMap, promise: Promise) {
+        // Fraud signals: where this app's JavaScript was loaded from (inside the app, a development
+        // server, or a downloaded file), reported before any call can build a block.
+        reportJsBundle()
         try {
             val activity = hostActivity()
                 ?: return VeyraPromises.reject(
@@ -1157,6 +1171,7 @@ class VeyraSdkModule(private val reactContext: ReactApplicationContext) :
          * payment — the two carry different identifiers and are not interchangeable.
          */
         const val WALLET_TRANSACTION_RESOLVED = "VeyraWalletTransactionResolvedEvent"
+        const val WALLET_CREDIT_CONFIRMATION = "VeyraWalletCreditConfirmationEvent"
 
         /**
          * A card's payment keys ran out, or a refresh replenished them —

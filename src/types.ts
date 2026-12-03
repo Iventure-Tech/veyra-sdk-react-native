@@ -303,7 +303,11 @@ export type AccountNumberSource =
   | 'SCAN'
   | 'APPLICATION'
   | 'EXISTING_TOKEN'
-  | 'OTHER';
+  | 'OTHER'
+  /** Pasted into the app from the clipboard. */
+  | 'PASTED'
+  /** The app doesn't know; also what the SDK sends when the app passes no source. */
+  | 'UNKNOWN';
 
 export type TokenizationRecommendationReason =
   | 'LONG_ACCOUNT_TENURE'
@@ -909,6 +913,28 @@ export type WalletTransactionResolvedEvent = {
 };
 
 /**
+ * The merchant's bank confirmed it received the funds for one of this wallet's approved payments
+ * (`'RECEIVED'`), or 30 days passed without an answer (`'UNABLE_TO_CONFIRM'`). The payment's own
+ * status is unchanged.
+ */
+export type WalletCreditConfirmationEvent = {
+  /** The payment's hash, as on its history row: match the confirmation to the payment with it. */
+  transactionHash: string;
+  /** The card that paid. */
+  tokenUniqueReference: string | null;
+  /** The credit's identifier (NIP session id inter-bank, batch reference intra-bank). */
+  creditTransactionId: string | null;
+  /** `'RECEIVED'` or `'UNABLE_TO_CONFIRM'` (a give-up, not a reversal). */
+  status: 'RECEIVED' | 'UNABLE_TO_CONFIRM' | string;
+  /** Credited amount in minor units, as the merchant's bank reported it. `RECEIVED` only. */
+  amountMinorUnits: number | null;
+  /** The merchant bank's own reference for the credit. `RECEIVED` only. */
+  bankReference: string | null;
+  /** When the merchant's bank posted the credit (ISO date-time). `RECEIVED` only. */
+  creditedAt: string | null;
+};
+
+/**
  * A card ran out of payment keys, or a refresh replenished them.
  *
  * `requiresOnline` is the same value the token carries in `getTokens()` — the SDK reads one
@@ -1018,6 +1044,19 @@ export interface TransactionSummary {
    * refreshes key off `transactionHash`/`merchantTransactionReference`.
    */
   merchantOrderId: string | null;
+  /**
+   * Whether the merchant has charged this payment: `true` once the gateway has answered a status
+   * check for it with the payment itself (any status, `'PENDING'` included) rather than "no
+   * record". For a payment the merchant submits (a QR this wallet showed, a tap) that is the
+   * moment the charge reached the gateway, so a shown QR is used and can come off the screen,
+   * whatever `authorizationStatus` says (it stays `'PENDING'` until the payment has an outcome).
+   *
+   * `null` until then: on a shown QR nobody has charged yet, and on a row no status check has
+   * answered for (a scan-to-pay payment this wallet sent and got its outcome for directly). Never
+   * `false`. It says the charge was made, never how it ended: `authorizationStatus` remains the
+   * outcome.
+   */
+  isCharged: boolean | null;
 }
 
 /**
@@ -1520,6 +1559,16 @@ export interface MerchantTransaction {
    * received". Settlement fact only; `status` remains the payment outcome.
    */
   creditConfirmationStatus: string | null;
+  /**
+   * Merchant QR payments only: whether a wallet has claimed the QR. `true` once a customer's
+   * wallet has scanned it and its payment reached the gateway: a payment is under way and nobody
+   * else can pay this QR, so take it off the screen and show "payment pending" while `status` is
+   * still `'PENDING'`. `false` when a claimed QR was released again (the payment was never sent
+   * to the bank, so the QR can be paid while it has not expired). `null` while no wallet has
+   * claimed it, and on every other rail. It says who holds the QR, never how the payment ended:
+   * `status` remains the outcome.
+   */
+  isQrClaimed: boolean | null;
 }
 
 export interface MerchantReceipt {

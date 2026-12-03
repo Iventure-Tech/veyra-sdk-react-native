@@ -163,6 +163,10 @@ public enum AccountNumberSource: String, Sendable {
     case application = "APPLICATION"
     case existingToken = "EXISTING_TOKEN"
     case other = "OTHER"
+    /// Pasted into the app from the clipboard.
+    case pasted = "PASTED"
+    /// The app doesn't know; also what the SDK sends when the app passes no source.
+    case unknown = "UNKNOWN"
 }
 
 public struct VerifyAccountParams: Sendable, Hashable {
@@ -790,6 +794,25 @@ public struct TokenStatusChangedEvent: Sendable, Hashable {
     public let previousStatus: String?
 }
 
+/// A payment's credit confirmation, delivered to `observeCreditConfirmation(_:)`: the merchant's
+/// bank received the funds for one of this wallet's approved payments (`RECEIVED`), or 30 days
+/// passed without an answer (`UNABLE_TO_CONFIRM`). The payment's own status is unchanged.
+public struct WalletCreditConfirmationEvent: Sendable, Hashable {
+    /// The payment's hash, as on its history row: match the confirmation to the payment with this.
+    public let transactionHash: String
+    public let tokenUniqueReference: String?
+    /// The credit's identifier (NIP session id inter-bank, batch reference intra-bank).
+    public let creditTransactionID: String?
+    /// `"RECEIVED"` or `"UNABLE_TO_CONFIRM"` (a give-up, **not** a reversal).
+    public let status: String
+    /// Credited amount in **minor units**, as the merchant's bank reported it. `RECEIVED` only.
+    public let amountMinorUnits: Int64?
+    /// The merchant bank's own reference for the credit. `RECEIVED` only.
+    public let bankReference: String?
+    /// When the merchant's bank posted the credit (ISO date-time). `RECEIVED` only.
+    public let creditedAt: String?
+}
+
 /// A wallet payment that was left `PENDING` has reached its final outcome — or, once before that,
 /// has become `ACCEPTED` (debited, credit queued; not final). Delivered to
 /// `VeyraWallet.shared.observeTransactionResolved`.
@@ -900,6 +923,17 @@ public struct TransactionSummary: Sendable, Hashable {
     /// still-open row means "not learned yet", not "no order id". Display only — never a lookup
     /// key; receipts and refreshes still key off `transactionHash`/`merchantTransactionReference`.
     public let merchantOrderID: String?
+    /// Whether the merchant has charged this payment: `true` once the gateway has answered a status
+    /// check for it with the payment itself (any status, `PENDING` included) rather than "no
+    /// record". For a payment the merchant submits (a QR this wallet showed) that is the moment
+    /// the charge reached the gateway, so a shown QR is used and can come off the screen, whatever
+    /// `authorizationStatus` says (it stays `PENDING` until the payment has an outcome).
+    ///
+    /// Nil until then: on a shown QR nobody has charged yet, and on a row no status check has
+    /// answered for (a scan-to-pay payment this wallet sent and got its outcome for directly).
+    /// Never `false`. It says the charge was made, never how it ended: `authorizationStatus`
+    /// remains the outcome.
+    public let isCharged: Bool?
 }
 
 /// A scanned merchant receipt, linked to a transaction by `transactionHash`.
@@ -1624,6 +1658,36 @@ extension VeyraWallet {
         try requireKmp().stopObservingTransactionResolved()
     }
 
+    /// Observe the credit confirmations for this wallet's approved payments: the merchant's bank
+    /// received the funds (`RECEIVED`), or 30 days passed without an answer (`UNABLE_TO_CONFIRM`).
+    /// Fires from the SDK's background check and from `refreshCreditConfirmation`. The answer is
+    /// also written to the payment's history row (`creditConfirmationStatus`), so a screen that
+    /// appears later still shows it.
+    ///
+    /// Callbacks arrive on the main thread. Observing again replaces the previous observer;
+    /// ``stopObservingCreditConfirmation()`` clears it. Register once, at start-up.
+    public func observeCreditConfirmation(
+        _ observer: @escaping @Sendable (WalletCreditConfirmationEvent) -> Void
+    ) throws {
+        let kmp = try requireKmp()
+        kmp.observeCreditConfirmation { transactionHash, tokenUniqueReference, creditTransactionID, status, amountMinorUnits, bankReference, creditedAt in
+            observer(WalletCreditConfirmationEvent(
+                transactionHash: transactionHash,
+                tokenUniqueReference: tokenUniqueReference,
+                creditTransactionID: creditTransactionID,
+                status: status,
+                amountMinorUnits: amountMinorUnits?.int64Value,
+                bankReference: bankReference,
+                creditedAt: creditedAt
+            ))
+        }
+    }
+
+    /// Stop observing credit confirmations; no further callbacks fire.
+    public func stopObservingCreditConfirmation() throws {
+        try requireKmp().stopObservingCreditConfirmation()
+    }
+
     /// Observe a card running out of payment keys — or getting them back.
     ///
     /// Cards hold a pool of single-use payment keys. When it is exhausted the card cannot pay
@@ -1927,7 +1991,8 @@ extension VeyraWallet {
             creditConfirmationStatus: r.creditConfirmationStatus,
             creditedAt: r.creditedAt,
             bankReference: r.bankReference,
-            merchantOrderID: r.merchantOrderId
+            merchantOrderID: r.merchantOrderId,
+            isCharged: r.isCharged?.boolValue
         )
     }
 

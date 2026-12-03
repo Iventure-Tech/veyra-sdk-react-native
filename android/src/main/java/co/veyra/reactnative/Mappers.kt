@@ -202,11 +202,13 @@ internal object Mappers {
      * a fractional value is refused here, naming the SDK; the 5–60 range is the SDK's own rule and
      * is checked at initialise like on every other platform.
      */
-    fun ReadableMap.optRequestTimeoutSeconds(sdk: String): Int? {
-        if (!hasKey("requestTimeoutSeconds") || isNull("requestTimeoutSeconds")) return null
-        val value = getDouble("requestTimeoutSeconds")
+    fun ReadableMap.optRequestTimeoutSeconds(sdk: String): Int? = optWholeSeconds("requestTimeoutSeconds", sdk)
+
+    private fun ReadableMap.optWholeSeconds(key: String, sdk: String): Int? {
+        if (!hasKey(key) || isNull(key)) return null
+        val value = getDouble(key)
         require(value % 1.0 == 0.0 && value >= Int.MIN_VALUE && value <= Int.MAX_VALUE) {
-            "$sdk.requestTimeoutSeconds must be a whole number of seconds (was $value)"
+            "$sdk.$key must be a whole number of seconds (was $value)"
         }
         return value.toInt()
     }
@@ -611,7 +613,7 @@ internal object Mappers {
     fun merchantTransactionLookup(r: VeyraLookup<MerchantTransaction>): WritableMap =
         lookup(r.value?.let { merchantTransaction(it) }, r.failureReason, r.message)
 
-    fun transactionSummary(s: TransactionSummary): WritableMap = Arguments.createMap().apply {
+    fun transactionSummary(s: TransactionSummary, into: WritableMap = Arguments.createMap()): WritableMap = into.apply {
         putString("merchantName", s.merchantName)
         // `putDouble`, like every other minor-unit field on this bridge — the summary's amount is a
         // Long and `putInt` cannot carry one. A JS number holds it exactly up to 2^53, far above
@@ -642,6 +644,9 @@ internal object Mappers {
         // The merchant's order id — from the verified QR at payment time (MPM) or the status
         // poll (tap/CPM). Display only; null until the row learns it.
         putString("merchantOrderId", s.merchantOrderId)
+        // True once the gateway has returned the payment itself (the merchant charged it); null
+        // until then. Never false.
+        s.isCharged?.let { putBoolean("isCharged", it) } ?: putNull("isCharged")
     }
 
     /** `TokenSelection` — `APPROVED`, or `FAILED` / `CARD_NOT_FOUND` · `CARD_DATA_MISSING`. */
@@ -885,6 +890,21 @@ internal object Mappers {
         putString("merchantName", r.merchantName)
     }
 
+    /** The `VeyraWalletCreditConfirmationEvent` payload: a wallet payment's credit confirmation. */
+    fun walletCreditConfirmation(
+        c: co.veyra.wallet.sdk.api.WalletCreditConfirmationEvent,
+        into: WritableMap = Arguments.createMap(),
+    ): WritableMap = into.apply {
+        putString("transactionHash", c.transactionHash)
+        putString("tokenUniqueReference", c.tokenUniqueReference)
+        putString("creditTransactionId", c.creditTransactionId)
+        putString("status", c.status)
+        c.amountMinorUnits?.let { putDouble("amountMinorUnits", it.toDouble()) }
+            ?: putNull("amountMinorUnits")
+        putString("bankReference", c.bankReference)
+        putString("creditedAt", c.creditedAt)
+    }
+
     /**
      * The `VeyraTokenKeyStateEvent` payload — a card ran out of payment keys,
      * or got them back. `requiresOnline` is the same value `StoredCard.requiresOnline` carries.
@@ -1010,6 +1030,9 @@ internal object Mappers {
         t.isCreditConfirmationSupported?.let { putBoolean("isCreditConfirmationSupported", it) }
             ?: putNull("isCreditConfirmationSupported")
         putString("creditConfirmationStatus", t.creditConfirmationStatus)
+        // Merchant QR rows: whether a wallet has claimed the QR (true), released it again (false)
+        // or never claimed it (null, as on every other rail).
+        t.isQrClaimed?.let { putBoolean("isQrClaimed", it) } ?: putNull("isQrClaimed")
     }
 
     fun merchantReceipt(r: MerchantReceipt): WritableMap = Arguments.createMap().apply {

@@ -44,6 +44,7 @@ class VeyraSdkReactNative: RCTEventEmitter {
     /// from `transactionResolved`, which is the merchant's side of a payment and keys on a
     /// reference the wallet never sees.
     static let walletTransactionResolved = "VeyraWalletTransactionResolvedEvent"
+    static let walletCreditConfirmation = "VeyraWalletCreditConfirmationEvent"
     /// A card's payment keys ran out, or a refresh replenished them.
     static let tokenKeyState = "VeyraTokenKeyStateEvent"
     /// The merchant was deactivated, suspended or activated.
@@ -97,6 +98,7 @@ class VeyraSdkReactNative: RCTEventEmitter {
       EventName.creditConfirmation,
       EventName.tokenStatusChanged,
       EventName.walletTransactionResolved,
+      EventName.walletCreditConfirmation,
       EventName.tokenKeyState,
       EventName.merchantStatus,
       EventName.connectionRequest,
@@ -310,6 +312,10 @@ class VeyraSdkReactNative: RCTEventEmitter {
       requireAdditionalQrAuthenticationPrompt: walletMap["requireAdditionalQrAuthenticationPrompt"] as? Bool ?? true
     )
 
+    // Fraud signals: where this app's JavaScript was loaded from (inside the app, a development
+    // server, or a downloaded file), reported before any call can build a block.
+    JsBundle.shared.reportLocation(location: self.bridge?.bundleURL?.absoluteString, appPaths: [Bundle.main.bundlePath])
+
     do {
       // Throws on an unusable provider or a change of kind within the process (no fallback).
       try VeyraSDK.configure(customerID: customerID, config: VeyraSDKConfiguration(softpos: softpos, wallet: wallet), provider: provider)
@@ -398,6 +404,17 @@ class VeyraSdkReactNative: RCTEventEmitter {
         "reason": resolution.reason.map { $0 as Any } ?? NSNull(),
         "amountMinorUnits": NSNumber(value: resolution.amountMinorUnits),
         "merchantName": resolution.merchantName,
+      ])
+    }
+    try? VeyraWallet.shared.observeCreditConfirmation { [weak self] confirmation in
+      self?.sendEvent(withName: EventName.walletCreditConfirmation, body: [
+        "transactionHash": confirmation.transactionHash,
+        "tokenUniqueReference": confirmation.tokenUniqueReference.map { $0 as Any } ?? NSNull(),
+        "creditTransactionId": confirmation.creditTransactionID.map { $0 as Any } ?? NSNull(),
+        "status": confirmation.status,
+        "amountMinorUnits": confirmation.amountMinorUnits.map { NSNumber(value: $0) } ?? NSNull(),
+        "bankReference": confirmation.bankReference.map { $0 as Any } ?? NSNull(),
+        "creditedAt": confirmation.creditedAt.map { $0 as Any } ?? NSNull(),
       ])
     }
     try? VeyraWallet.shared.observeTokenKeyStateChanged { [weak self] event in
@@ -1087,6 +1104,9 @@ class VeyraSdkReactNative: RCTEventEmitter {
       // The merchant's order id — from the verified QR at payment time (MPM) or the status
       // poll (CPM). Display only; null until the row learns it.
       "merchantOrderId": s.merchantOrderID as Any,
+      // True once the gateway has returned the payment itself (the merchant charged it); null
+      // until then. Never false.
+      "isCharged": s.isCharged as Any,
     ]
   }
 
@@ -1693,6 +1713,9 @@ class VeyraSdkReactNative: RCTEventEmitter {
       "creditTransactionId": t.creditTransactionID as Any,
       "isCreditConfirmationSupported": t.isCreditConfirmationSupported as Any,
       "creditConfirmationStatus": t.creditConfirmationStatus as Any,
+      // Merchant QR rows: whether a wallet has claimed the QR (true), released it again (false)
+      // or never claimed it (null, as on every other rail).
+      "isQrClaimed": t.isQrClaimed as Any,
     ]
   }
 
@@ -1876,13 +1899,17 @@ private struct BridgeMessage: Error { let text: String }
 /// `requestTimeoutSeconds` from an SDK's config map: nil when absent, a refusal naming the SDK when
 /// it is not a whole number.
 private func requestTimeoutSeconds(_ map: NSDictionary, sdk: String) -> Result<Int?, BridgeMessage> {
-  guard let raw = map["requestTimeoutSeconds"], !(raw is NSNull) else { return .success(nil) }
+  wholeSeconds(map, key: "requestTimeoutSeconds", sdk: sdk)
+}
+
+private func wholeSeconds(_ map: NSDictionary, key: String, sdk: String) -> Result<Int?, BridgeMessage> {
+  guard let raw = map[key], !(raw is NSNull) else { return .success(nil) }
   guard let number = raw as? NSNumber else {
-    return .failure(BridgeMessage(text: "\(sdk).requestTimeoutSeconds must be a whole number of seconds"))
+    return .failure(BridgeMessage(text: "\(sdk).\(key) must be a whole number of seconds"))
   }
   let value = number.doubleValue
   guard value.rounded() == value, let whole = Int(exactly: value) else {
-    return .failure(BridgeMessage(text: "\(sdk).requestTimeoutSeconds must be a whole number of seconds (was \(value))"))
+    return .failure(BridgeMessage(text: "\(sdk).\(key) must be a whole number of seconds (was \(value))"))
   }
   return .success(whole)
 }

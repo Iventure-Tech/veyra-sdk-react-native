@@ -33,6 +33,7 @@ import type {
   WalletPaymentRefusal,
   WalletTapEvent,
   WalletTransactionResolvedEvent,
+  WalletCreditConfirmationEvent,
 } from './types';
 
 /**
@@ -150,6 +151,10 @@ const tokenStatusEvents = observerKind<TokenStatusChangedEvent>(
 const transactionResolvedEvents = observerKind<WalletTransactionResolvedEvent>(
   veyraEmitter,
   Events.walletTransactionResolved
+);
+const creditConfirmationEvents = observerKind<WalletCreditConfirmationEvent>(
+  veyraEmitter,
+  Events.walletCreditConfirmation
 );
 const tokenKeyStateEvents = observerKind<TokenKeyStateEvent>(veyraEmitter, Events.tokenKeyState);
 
@@ -528,6 +533,24 @@ export const wallet = {
   /** Removes every {@link observeTransactionResolved} listener. */
   stopObservingTransactionResolved(): void {
     transactionResolvedEvents.stopAll();
+  },
+
+  /**
+   * Fires when the merchant's bank confirms it received the funds for one of this wallet's
+   * approved payments (`'RECEIVED'`), or once after 30 days without an answer
+   * (`'UNABLE_TO_CONFIRM'`), from the SDK's background check or `refreshCreditConfirmation`.
+   * Match it by `transactionHash`. Subscribe once, at start-up. No replay: the history row's
+   * `creditConfirmationStatus` holds the answer.
+   */
+  observeCreditConfirmation(
+    listener: (e: WalletCreditConfirmationEvent) => void
+  ): VeyraSubscription {
+    return creditConfirmationEvents.observe(listener);
+  },
+
+  /** Removes every {@link observeCreditConfirmation} listener. */
+  stopObservingCreditConfirmation(): void {
+    creditConfirmationEvents.stopAll();
   },
 
   /**

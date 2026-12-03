@@ -41,6 +41,7 @@ export const Events = {
    * reference the wallet never sees.
    */
   walletTransactionResolved: 'VeyraWalletTransactionResolvedEvent',
+  walletCreditConfirmation: 'VeyraWalletCreditConfirmationEvent',
   /**
    * A payment refused before any proof was built. Its own channel rather than a `walletTap`
    * phase: refusals are per-card and fire on the QR rails too, neither of which is a tap.
